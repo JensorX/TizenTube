@@ -248,7 +248,7 @@ function startServer() {
         const hostname = reqUrl[0];
         const port = reqUrl[1] || 443;
 
-        if (hostname !== 'youtube.com' && !hostname.endsWith('.youtube.com')) {
+        if (hostname !== 'youtube.com' && hostname !== 'www.youtube.com') {
             return tunnel(
                 hostname,
                 Number(port),
@@ -265,7 +265,7 @@ function startServer() {
         );
     });
 
-    proxyServer.listen(proxyPort, '127.0.0.2');
+    return proxyServer.listen(proxyPort, '127.0.0.2');
 }
 
 module.exports = startServer;

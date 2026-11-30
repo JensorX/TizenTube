@@ -5,7 +5,7 @@
 	"main": "index.js",
 	"scripts": {
 		"build": "babel . --out-dir transpiled --copy-files && node build-service.js",
-		"test": "node --test index.test.js"
+		"test": "node --test index.test.js test/*.test.js"
 	},
 	"keywords": [],
 	"author": "",

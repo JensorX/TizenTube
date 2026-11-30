@@ -26,6 +26,8 @@
 
 2. TizenTube is installed to TizenBrew by default. It should be in the home screen. If not, add `@jensorx/tizentube` as a NPM module in TizenBrew module manager.
 
+The standalone Samsung TV package uses a separate Cobalt app slot to avoid reusing a preloaded stock YouTube instance. After updating, you may need to sign in again. Cobalt slot availability varies by firmware; if TizenTube no longer opens, restore `com.samsung.tv.cobalt-yt` as the `nativeID` in `standalone/config.xml`.
+
 ## ✨ Features
 - 📺 **Picture-in-Picture Mode**
 - 🛑 **Ad Blocker**: Enjoy your favourite streaming website without interruptions from ads.

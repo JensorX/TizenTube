@@ -9,15 +9,19 @@ import {
 } from './standaloneUserscript.js';
 
 test('redirectUrl maps YouTube APIs and media URLs to their dedicated proxy routes', () => {
-    globalThis.window = { location: { origin: 'http://localhost:8100' } };
+    globalThis.window = { location: { origin: 'http://localhost:8123', host: 'localhost:8123' } };
 
     assert.equal(
         redirectUrl('https://www.youtube.com/youtubei/v1/player?key=value'),
-        'http://localhost:8100/youtubei/v1/player?key=value'
+        'http://localhost:8123/youtubei/v1/player?key=value'
     );
     assert.equal(
         redirectUrl('https://r1---sn.example.googlevideo.com/videoplayback?id=1'),
-        'http://localhost:8100/media/https://r1---sn.example.googlevideo.com/videoplayback?id=1'
+        'http://localhost:8123/media/https://r1---sn.example.googlevideo.com/videoplayback?id=1'
+    );
+    assert.equal(
+        redirectUrl('https://m.youtube.com/voice-search'),
+        'http://localhost:8123/cors-bypass/https://m.youtube.com/voice-search'
     );
     assert.equal(
         redirectUrl('https://notyoutube.com/watch?v=1'),
