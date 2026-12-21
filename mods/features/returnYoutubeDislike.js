@@ -6,7 +6,7 @@ const dislikeCache = new Map();
 const pendingRequests = new Map();
 const injectableResponses = new Map();
 let currentVideoId = null;
-const MAX_RESPONSES_PER_VIDEO = 8;
+const MAX_CACHED_VIDEOS = 200;
 
 function videoIdFromLocation() {
     try {
@@ -28,12 +28,8 @@ function isInjectableResponse(response) {
 }
 
 function rememberInjectableResponse(videoId, response) {
-    if (!videoId || !isInjectableResponse(response)) return;
-
-    const responses = injectableResponses.get(videoId) || [];
-    if (!responses.includes(response)) responses.push(response);
-    if (responses.length > MAX_RESPONSES_PER_VIDEO) responses.shift();
-    injectableResponses.set(videoId, responses);
+    // Only the most recent response is needed while a request is pending.
+    if (videoId && isInjectableResponse(response)) injectableResponses.set(videoId, response);
 }
 
 function injectCachedDislikes(videoId) {
@@ -41,9 +37,11 @@ function injectCachedDislikes(videoId) {
     if (!votes) return;
 
     const label = t('general.dislikes') || 'Dislikes';
-    (injectableResponses.get(videoId) || []).forEach(response => {
+    const response = injectableResponses.get(videoId);
+    if (response) {
         injectDislikes(response, votes, label);
-    });
+        injectableResponses.delete(videoId);
+    }
 }
 
 function fetchDislikes(videoId) {
@@ -55,6 +53,7 @@ function fetchDislikes(videoId) {
             return response.json();
         })
         .then(data => {
+            if (dislikeCache.size >= MAX_CACHED_VIDEOS) dislikeCache.delete(dislikeCache.keys().next().value);
             dislikeCache.set(videoId, data);
             injectCachedDislikes(videoId);
         })
@@ -63,6 +62,7 @@ function fetchDislikes(videoId) {
         })
         .then(() => {
             pendingRequests.delete(videoId);
+            injectableResponses.delete(videoId);
         });
 
     pendingRequests.set(videoId, request);
@@ -78,7 +78,7 @@ function processParsedResponse(response) {
     const videoId = responseVideoId || currentVideoId;
     if (!videoId) return response;
 
-    rememberInjectableResponse(videoId, response);
+    if (pendingRequests.has(videoId)) rememberInjectableResponse(videoId, response);
     injectCachedDislikes(videoId);
     return response;
 }
@@ -114,4 +114,8 @@ installParserHooks();
 });
 
 // YouTube TV may replace its JSON namespace during an in-player navigation.
-setInterval(installParserHooks, 1000);
+let hookCheckCount = 0;
+const hookCheck = setInterval(() => {
+    installParserHooks();
+    if (++hookCheckCount >= 15) clearInterval(hookCheck);
+}, 1000);

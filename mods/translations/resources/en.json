@@ -7,6 +7,21 @@
     },
     "settings": {
         "options": {
+            "extra": {
+                "title": "Feed filters",
+                "premium": "Hide YouTube Premium shelves",
+                "surveys": "Hide feedback surveys",
+                "members": "Hide members-only videos",
+                "paid": "Hide paid videos",
+                "duplicates": "Remove duplicate videos",
+                "player": "Playback and performance",
+                "remaining": "Show time remaining",
+                "finish": "Show estimated finish time",
+                "recovery": "Recover frozen playback",
+                "standby": "Reload after standby",
+                "position": "Remember playback position",
+                "diagnostics": "Performance diagnostics"
+            },
             "socialMedia": {
                 "title": "Social Media Links",
                 "qrCodeScanMessage": "You can visit the {{name}} page by scanning the QR code below.",

@@ -232,6 +232,33 @@ export default function modernUI(update, parameters) {
             value: 'enableReturnYoutubeDislike'
         },
         {
+            name: t('settings.options.extra.title'),
+            icon: 'VISIBILITY_OFF',
+            value: null,
+            menuId: 'tt-extra-filters',
+            options: [
+                { name: t('settings.options.extra.premium'), value: 'hidePremiumShelves' },
+                { name: t('settings.options.extra.surveys'), value: 'hideSurveys' },
+                { name: t('settings.options.extra.members'), value: 'hideMembersOnlyVideos' },
+                { name: t('settings.options.extra.paid'), value: 'hidePaidVideos' },
+                { name: t('settings.options.extra.duplicates'), value: 'hideDuplicateVideos' }
+            ]
+        },
+        {
+            name: t('settings.options.extra.player'),
+            icon: 'VIDEO_YOUTUBE',
+            value: null,
+            menuId: 'tt-extra-player',
+            options: [
+                { name: t('settings.options.extra.remaining'), value: 'enableRemainingTime' },
+                { name: t('settings.options.extra.finish'), value: 'enableFinishTime' },
+                { name: t('settings.options.extra.recovery'), value: 'enablePlaybackRecovery' },
+                { name: t('settings.options.extra.standby'), value: 'enableResumeAfterStandby' },
+                { name: t('settings.options.extra.position'), value: 'enableRememberPosition' },
+                { name: t('settings.options.extra.diagnostics'), value: 'enablePerformanceDiagnostics' }
+            ]
+        },
+        {
             name: t('settings.options.misc.title'),
             icon: 'SETTINGS',
             value: null,

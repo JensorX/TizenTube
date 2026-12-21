@@ -83,6 +83,17 @@ const defaultConfig = {
   disableEnlargingThumbnails: false,
   enableShrinkingThumbnails: false,
   hideRelatedVideosPlayer: false,
+  hidePremiumShelves: true,
+  hideSurveys: true,
+  hideMembersOnlyVideos: true,
+  hidePaidVideos: true,
+  hideDuplicateVideos: true,
+  enableRemainingTime: true,
+  enableFinishTime: true,
+  enablePlaybackRecovery: true,
+  enableResumeAfterStandby: true,
+  enableRememberPosition: true,
+  enablePerformanceDiagnostics: false,
 };
 
 let localConfig;

@@ -7,6 +7,21 @@
     },
     "settings": {
         "options": {
+            "extra": {
+                "title": "Feed-Filter",
+                "premium": "YouTube-Premium-Reihen ausblenden",
+                "surveys": "Feedback-Umfragen ausblenden",
+                "members": "Mitglieder-Videos ausblenden",
+                "paid": "Kostenpflichtige Videos ausblenden",
+                "duplicates": "Doppelte Videos entfernen",
+                "player": "Wiedergabe und Performance",
+                "remaining": "Restdauer anzeigen",
+                "finish": "Voraussichtliches Ende anzeigen",
+                "recovery": "Eingefrorene Wiedergabe wiederherstellen",
+                "standby": "Nach Standby neu laden",
+                "position": "Wiedergabeposition merken",
+                "diagnostics": "Performance-Diagnose"
+            },
             "socialMedia": {
                 "title": "Social-Media-Links",
                 "qrCodeScanMessage": "Du kannst die {{name}}-Seite besuchen, indem du den untenstehenden QR-Code scannst."

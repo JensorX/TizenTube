@@ -77,6 +77,7 @@ class SponsorBlockHandler {
   skippableCategories = [];
   manualSkippableCategories = [];
   skippedCategories = new Map();
+  unskippableSegments = new Set();
 
   constructor(videoID) {
     this.videoID = videoID;
@@ -328,6 +329,7 @@ class SponsorBlockHandler {
     // and, in worst case, perform a skip at negative interval (immediately)...
     const nextSegments = this.segments.filter(
       (seg) =>
+        !this.unskippableSegments.has(seg.UUID) &&
         seg.segment[0] > this.video.currentTime - 0.3 &&
         seg.segment[1] > this.video.currentTime - 0.3
     );
@@ -349,7 +351,7 @@ class SponsorBlockHandler {
     );
 
     this.nextSkipTimeout = setTimeout(() => {
-      if (this.video.paused) {
+      if (!this.active || !this.video || this.video.paused || this.unskippableSegments.has(segment.UUID)) {
         sbLog(this.videoID, 'Currently paused, ignoring...');
         return;
       }
@@ -366,39 +368,32 @@ class SponsorBlockHandler {
       const skipName = barTypes[segment.category]?.name || segment.category;
       sbLog(this.videoID, 'Skipping', segment);
       if (!this.manualSkippableCategories.includes(segment.category)) {
-        const wasSkippedBefore = this.skippedCategories.get(segment.UUID)
-        if (wasSkippedBefore) {
-          wasSkippedBefore.count++;
-          wasSkippedBefore.lastSkipped = Date.now();
-          this.skippedCategories.set(segment.UUID, wasSkippedBefore);
-
-          if (wasSkippedBefore.lastSkipped - wasSkippedBefore.firstSkipped < 1000) {
-            if (!wasSkippedBefore.hasShownToast) {
-              if (configRead('enableSponsorBlockToasts')) {
-                showToast('SponsorBlock', t('sponsorblock.toasts.notSkipping', { segment: skipName, count: wasSkippedBefore.count }));
-              }
-              wasSkippedBefore.hasShownToast = true;
-              this.skippedCategories.set(segment.UUID, wasSkippedBefore);
-            }
-            return;
-          }
-        } else {
-          this.skippedCategories.set(segment.UUID, {
-            count: 1,
-            firstSkipped: Date.now(),
-            lastSkipped: Date.now(),
-            hasShownToast: false
-          });
+        const previous = this.skippedCategories.get(segment.UUID);
+        const now = Date.now();
+        const elapsed = previous ? now - previous.lastSkipped : Infinity;
+        const count = elapsed > 30000 ? 1 : previous.count + 1;
+        this.skippedCategories.set(segment.UUID, { count, lastSkipped: now });
+        if (elapsed < 1000 || count > 3) {
+          this.unskippableSegments.add(segment.UUID);
+          if (configRead('enableSponsorBlockToasts'))
+            showToast('SponsorBlock', t('sponsorblock.toasts.notSkipping', { segment: skipName, count }));
+          return;
         }
         if (configRead('enableSponsorBlockToasts')) {
           showToast('SponsorBlock', t('sponsorblock.toasts.skipping', { segment: skipName }));
         }
-        if (this.video.duration - end < 1) {
-          this.video.currentTime = end - 1;
-        } else this.video.currentTime = end;
+        const target = this.video.duration - end < 1 ? end - 1 : end;
+        if (target > 0) {
+          this.video.currentTime = target;
+          const media = this.video;
+          setTimeout(() => {
+            if (this.active && this.video === media && !media.paused && media.currentTime < end - 0.1)
+              this.unskippableSegments.add(segment.UUID);
+          }, 400);
+        }
         this.scheduleSkip();
       }
-    }, (start - this.video.currentTime) * 1000);
+    }, Math.max(0, (start - this.video.currentTime) * 1000 / (this.video.playbackRate || 1)));
   }
 
   destroy() {
@@ -447,6 +442,7 @@ class SponsorBlockHandler {
     }
 
     this.skippedCategories.clear();
+    this.unskippableSegments.clear();
   }
 }
 
