@@ -42,11 +42,10 @@ import { configRead, configChangeEmitter } from '../config.js';
  * selectors.
  */
 
-const DURATION_SELECTOR = '[idomkey="time-label"] [idomkey="duration"]';
-// Survives both the periodic text reset and the node replacement on seek,
-// unlike time-label or the duration element itself.
-const GUARD_SELECTOR = 'ytlr-progress-bar[idomkey="progress-bar"]';
-const ATTACH_RETRY_MS = 100;
+const DURATION_SELECTOR = 'ytlr-progress-bar [idomkey="duration"], [idomkey="time-label"] [idomkey="duration"]';
+// The whole progress bar can also be replaced without navigation or a new
+// loadedmetadata event. Check its identity periodically, even after attaching.
+const CHECK_INTERVAL_MS = 1000;
 
 const pad2 = value => value < 10 ? '0' + value : String(value);
 const SEPARATOR = ' · ';
@@ -68,10 +67,9 @@ const TOTAL_TOLERANCE_S = 2;
 
 let video = null;
 let desiredText = null;
-let nativeText = null;
-let attachRetryTimeout = null;
-let attachAttempts = 0;
 let guardObserver = null;
+let guardContainer = null;
+let checkTimer = null;
 
 function formatTime(totalSeconds) {
     const seconds = Math.max(0, Math.round(totalSeconds));
@@ -125,28 +123,39 @@ function parseTime(text) {
  * the readout is about.
  */
 function pickVideo() {
-    let fallback = null;
     try {
-        const all = document.querySelectorAll('video');
+        const players = document.querySelectorAll('.html5-video-player video');
+        const all = players.length ? players : document.querySelectorAll('video');
+        let fallback = null;
         for (let i = 0; i < all.length; i++) {
             const el = all[i];
             if (!el) continue;
             const usable = isFinite(el.duration) && el.duration > 0;
             if (usable && !el.paused && el.readyState > 0) return el;
-            if (usable && !fallback) fallback = el;
+            if (usable && (!fallback || !isFinite(fallback.duration) || fallback.duration <= 0)) fallback = el;
             if (!fallback) fallback = el;
         }
+        return fallback;
     } catch (e) { }
-    if (fallback) return fallback;
-    try { return document.querySelector('video'); } catch (e) { return null; }
+    return null;
 }
 
 function findDurationEl() {
-    return document.querySelector(DURATION_SELECTOR);
+    const matches = document.querySelectorAll(DURATION_SELECTOR);
+    if (matches.length < 2) return matches[0] || null;
+    // The TV UI can retain an old, hidden progress bar while mounting the
+    // replacement. Prefer the visible readout when more than one exists.
+    for (let i = 0; i < matches.length; i++) {
+        const el = matches[i];
+        if (el.getClientRects().length &&
+            (typeof window.getComputedStyle !== 'function' ||
+             window.getComputedStyle(el).visibility !== 'hidden')) return el;
+    }
+    return matches[0];
 }
 
-function findGuardContainer() {
-    return document.querySelector(GUARD_SELECTOR);
+function findGuardContainer(el) {
+    return el && (el.closest('ytlr-progress-bar') || el.parentElement);
 }
 
 function wantRemaining() {
@@ -204,7 +213,7 @@ export function finishTimeText(secondsLeft, now) {
  * the app shows something other than a plain duration keeps showing it.
  */
 function computeDesiredText(el) {
-    if (!video || !video.duration || !isFinite(video.duration)) return null;
+    if (!video || !video.duration || !isFinite(video.duration) || !isFinite(video.currentTime)) return null;
     const raw = el.textContent || '';
     // Whether what is on screen is this feature's own earlier output.
     const leftover = OURS.test(raw);
@@ -233,8 +242,6 @@ function computeDesiredText(el) {
             total = formatTime(video.duration);
         }
     }
-    nativeText = total;
-
     const secondsLeft = Math.max(0, video.duration - video.currentTime);
     const parts = [total];
     if (wantRemaining()) parts.push(MINUS + formatTime(secondsLeft));
@@ -249,11 +256,9 @@ function computeDesiredText(el) {
 
 function apply() {
     if (!enabled()) return;
-    // Before anything is read: the element may have been replaced since the
-    // last call, and reading the old one is how the countdown froze.
-    if (!liveVideo()) return;
+    if (!video) return;
     const el = findDurationEl();
-    if (!el) return;
+    if (!el || !guardContainer || !guardContainer.contains(el)) return;
     const next = computeDesiredText(el);
     if (next === null) return;
     desiredText = next;
@@ -264,7 +269,7 @@ function apply() {
 function restoreNative() {
     desiredText = null;
     const el = findDurationEl();
-    if (!el || !nativeText) return;
+    if (!el) return;
     const stripped = (el.textContent || '').replace(OURS, '').trim();
     if (stripped && el.textContent !== stripped) el.textContent = stripped;
 }
@@ -280,125 +285,79 @@ function listen(el) {
 
 function unlisten(el) {
     if (!el) return;
-    // Removed rather than left behind: attach runs again on every hashchange,
-    // and the video element is often the same one, so adding without removing
-    // would stack another set of listeners per video.
+    // A replacement player must not leave listeners on the old video.
     for (const name of VIDEO_EVENTS) el.removeEventListener(name, apply);
 }
 
-/**
- * Follow the element that is playing now, whichever that is.
- *
- * Returns the element to read, having moved the listeners onto it if the app
- * replaced the one this was bound to.
- */
-function liveVideo() {
-    const found = pickVideo();
-    if (found && found !== video) {
-        unlisten(video);
-        video = found;
-        listen(video);
-        // Our own text describes the video that has gone; recomputing from it
-        // would keep its total. Let the app's next write provide the new one.
-        desiredText = null;
-        nativeText = null;
-    }
-    return video;
-}
-
+// Rebind only when the player or its progress bar changes. A full player
+// replacement need not emit hashchange or a new loadedmetadata event.
 function detach() {
-    clearTimeout(attachRetryTimeout);
-    attachRetryTimeout = null;
-    if (guardObserver) {
-        guardObserver.disconnect();
-        guardObserver = null;
-    }
+    if (guardObserver) guardObserver.disconnect();
+    guardObserver = null;
+    guardContainer = null;
     unlisten(video);
     video = null;
+    desiredText = null;
 }
 
-function attach() {
-    detach();
+function reconcile() {
     if (!enabled()) return;
 
-    video = pickVideo();
-    const container = findGuardContainer();
-
-    if (!video || !container || !findDurationEl()) {
-        video = null;
-        if (attachAttempts++ < 30) attachRetryTimeout = setTimeout(attach, ATTACH_RETRY_MS);
+    const nextDuration = findDurationEl();
+    const nextContainer = findGuardContainer(nextDuration);
+    const nextVideo = nextContainer ? pickVideo() : null;
+    if (!nextVideo || !nextContainer) {
+        if (video || guardObserver) detach();
         return;
     }
 
-    desiredText = null;
-    nativeText = null;
-
-    // timeupdate drives the countdown; durationchange, seeking and seeked
-    // cover the cases where the position jumps; ratechange moves the finish
-    // time, and nothing else would notice until the next second ticked.
-    listen(video);
-
-    guardObserver = new MutationObserver(() => {
-        // Same reason as in apply: the app may have swapped the player since
-        // the last mutation, and this path runs about once a second.
-        liveVideo();
-        const el = findDurationEl();
-        if (!el) return;
-        // Nothing of ours on screen yet — the first mutation of a video, or
-        // the first after the player was swapped. Compute rather than return:
-        // returning here left the new video showing a bare total until the
-        // next timeupdate happened to arrive.
-        if (desiredText !== null && el.textContent === desiredText) return;
-        // The app has written its own text back — about once a second during
-        // playback, and with a new total when the video changes. Recompute
-        // from it rather than forcing the cached string: forcing is what
-        // discarded the new total and left the previous video's length on
-        // screen for good.
-        const next = computeDesiredText(el);
-        if (next !== null) {
-            desiredText = next;
-            if (el.textContent !== desiredText) el.textContent = desiredText;
-            return;
+    if (nextVideo !== video || nextContainer !== guardContainer) {
+        detach();
+        video = nextVideo;
+        guardContainer = nextContainer;
+        listen(video);
+        if (typeof MutationObserver !== 'undefined') {
+            guardObserver = new MutationObserver(() => {
+                // A seek can replace the duration node. A player rebuild can
+                // replace the entire observed container.
+                reconcile();
+            });
+            guardObserver.observe(guardContainer, { characterData: true, childList: true, subtree: true });
         }
-        // Nothing computable. Which of the two reasons it is matters:
-        //
-        //   Infinity  a live stream. There is no remainder to count down and
-        //             the app's wording is the authority, so stop holding our
-        //             text over it — otherwise going from a normal video to a
-        //             live one leaves the old video's readout on screen, which
-        //             is the same fault this change is about.
-        //   NaN or 0  the duration is not known yet, a moment that happens on
-        //             every video while it loads. Hold the line, or the
-        //             appended part flickers away and back each second.
-        if (video && video.duration === Infinity) {
-            desiredText = null;
-            return;
-        }
-        // And with nothing of ours to hold either, leave the app's text alone.
-        if (desiredText !== null) el.textContent = desiredText;
-    });
-    guardObserver.observe(container, { characterData: true, childList: true, subtree: true });
+    }
 
     apply();
 }
 
-// Switching either setting takes effect at once rather than at the next
-// restart. What matters is what the pair says afterwards, not which one
-// changed: turning one off while the other is on still leaves work to do.
-try {
-    configChangeEmitter.addEventListener('configChange', (ev) => {
-        const key = ev?.detail?.key;
-        if (key !== 'enableRemainingTime' && key !== 'enableFinishTime') return;
-        if (enabled()) attach();
-        else {
-            detach();
-            restoreNative();
-        }
-    });
-} catch (e) { }
+function start() {
+    if (!enabled()) return;
+    if (checkTimer === null) {
+        checkTimer = setInterval(reconcile, CHECK_INTERVAL_MS);
+    }
+    reconcile();
+}
 
-// The player is torn down and recreated across navigation, so this re-attaches
-// on the same signal sponsorblock.js uses to notice a new video.
-window.addEventListener('hashchange', () => { attachAttempts = 0; attach(); }, false);
-document.addEventListener('loadedmetadata', () => { attachAttempts = 0; attach(); }, true);
-attach();
+function stop() {
+    if (checkTimer !== null) clearInterval(checkTimer);
+    checkTimer = null;
+    detach();
+    restoreNative();
+}
+
+// The observer covers text resets within the current progress bar. The
+// periodic check also recovers when the whole bar is replaced or appears
+// after a slow load, even if no media/navigation event is delivered.
+configChangeEmitter.addEventListener('configChange', (ev) => {
+    const key = ev?.detail?.key;
+    if (key !== 'enableRemainingTime' && key !== 'enableFinishTime') return;
+    if (enabled()) start();
+    else stop();
+});
+
+window.addEventListener('hashchange', reconcile);
+document.addEventListener('loadedmetadata', reconcile, true);
+document.addEventListener('durationchange', reconcile, true);
+document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) reconcile();
+});
+start();
