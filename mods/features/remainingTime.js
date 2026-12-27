@@ -2,12 +2,13 @@ import { configRead, configChangeEmitter } from '../config.js';
 
 const BADGE_ID = 'tt-remaining-time';
 const CHECK_INTERVAL_MS = 1000;
-// Prefer the native time readout. Some TV layouts only expose the progress bar.
+// The progress bar defines the right edge of the player timeline.
 const ANCHORS = [
-    { selector: '[idomkey="time-label"] [idomkey="duration"], ytlr-progress-bar [idomkey="duration"], .ytp-time-duration', mode: 'after' },
-    { selector: '[idomkey="time-label"], .ytp-time-display', mode: 'inside' },
-    { selector: 'ytlr-progress-bar, [idomkey="progress-bar"]', mode: 'bar' }
+    { selector: 'ytlr-progress-bar, [idomkey="progress-bar"], .ytp-progress-bar-container', mode: 'bar' },
+    { selector: '[idomkey="time-label"], .ytp-time-display', mode: 'label' }
 ];
+const TIME_LABELS = '[idomkey="time-label"], .ytp-time-display';
+const TIME_VALUES = '[idomkey="duration"], [idomkey="current-time"], .ytp-time-duration, .ytp-time-current';
 
 let timer = null;
 let badge = null;
@@ -16,7 +17,7 @@ let anchorMode = null;
 let media = null;
 let observer = null;
 let observedParent = null;
-let positionedBar = null;
+let positionedHost = null;
 
 const pad2 = n => n < 10 ? '0' + n : String(n);
 
@@ -73,6 +74,78 @@ function findAnchor() {
     return fallback;
 }
 
+function findHost(next) {
+    let host = next.el.parentElement;
+    // A time label may live in a narrow flex item. Use a wider ancestor
+    // when the progress bar is unavailable.
+    if (next.mode === 'label') {
+        for (let i = 0; host && host.parentElement && i < 4; i++) {
+            if (host.getBoundingClientRect().width >= 240) break;
+            host = host.parentElement;
+        }
+    }
+    return host;
+}
+
+function nearbyTimeLabel(barRect) {
+    const labels = document.querySelectorAll(TIME_LABELS);
+    let best = null, distance = Infinity;
+    for (let i = 0; i < labels.length; i++) {
+        const el = labels[i];
+        if (!visible(el)) continue;
+        const rect = el.getBoundingClientRect();
+        const dy = Math.abs((rect.top + rect.bottom) / 2 - (barRect.top + barRect.bottom) / 2);
+        if (rect.right < barRect.left || rect.left > barRect.right || dy > 120 || dy >= distance) continue;
+        best = el;
+        distance = dy;
+    }
+    return best;
+}
+
+function positionBadge() {
+    if (!badge || !observedParent || !anchor) return;
+    const hostRect = observedParent.getBoundingClientRect();
+    const barRect = anchor.getBoundingClientRect();
+    const scaleX = observedParent.offsetWidth ? hostRect.width / observedParent.offsetWidth : 1;
+    const scaleY = observedParent.offsetHeight ? hostRect.height / observedParent.offsetHeight : 1;
+    const sx = scaleX || 1, sy = scaleY || 1;
+    const label = anchorMode === 'bar' ? nearbyTimeLabel(barRect) : anchor;
+    const labelRect = label && label.getBoundingClientRect();
+    if (label && typeof window.getComputedStyle === 'function') {
+        const style = window.getComputedStyle(label);
+        if (style.font) badge.style.font = style.font;
+        if (style.color) badge.style.color = style.color;
+        if (style.textShadow) badge.style.textShadow = style.textShadow;
+    }
+    const center = labelRect ? (labelRect.top + labelRect.bottom) / 2 : barRect.top;
+    const right = anchorMode === 'bar' ? (hostRect.right - barRect.right) / sx : 0;
+    const top = (center - hostRect.top) / sy - (observedParent.clientTop || 0);
+    badge.style.right = Math.max(0, right) + 'px';
+    badge.style.top = top + 'px';
+    badge.style.transform = labelRect ? 'translateY(-50%)' : 'translateY(-100%)';
+
+    // If the native end timestamp already occupies the right edge, keep
+    // the badge above it instead of covering either timestamp.
+    let badgeRect = badge.getBoundingClientRect();
+    const values = document.querySelectorAll(TIME_VALUES);
+    for (let i = 0; i < values.length; i++) {
+        if (!visible(values[i])) continue;
+        const rect = values[i].getBoundingClientRect();
+        if (badgeRect.left < rect.right + 4 && badgeRect.right > rect.left - 4 &&
+            badgeRect.top < rect.bottom && badgeRect.bottom > rect.top) {
+            const rightEdge = rect.right + 4 + badgeRect.width;
+            if (rightEdge <= hostRect.right) {
+                badge.style.right = (hostRect.right - rightEdge) / sx + 'px';
+                badgeRect = badge.getBoundingClientRect();
+                continue;
+            }
+            badge.style.top = (rect.top - hostRect.top) / sy - (observedParent.clientTop || 0) - 4 + 'px';
+            badge.style.transform = 'translateY(-100%)';
+            break;
+        }
+    }
+}
+
 function findMedia() {
     const main = document.querySelectorAll('.html5-video-player video, ytlr-player video');
     const videos = main.length ? main : document.querySelectorAll('video');
@@ -109,9 +182,9 @@ function clearBadge() {
     observer = null;
     observedParent = null;
     if (badge && badge.parentNode) badge.parentNode.removeChild(badge);
-    if (positionedBar) {
-        positionedBar.el.style.position = positionedBar.previous;
-        positionedBar = null;
+    if (positionedHost) {
+        if (positionedHost.el.style.position === 'relative') positionedHost.el.style.position = positionedHost.previous;
+        positionedHost = null;
     }
     badge = null;
     anchor = null;
@@ -122,23 +195,16 @@ function mount(next) {
     clearBadge();
     anchor = next.el;
     anchorMode = next.mode;
+    observedParent = findHost(next);
+    if (!observedParent) return;
     badge = document.createElement('span');
     badge.id = BADGE_ID;
-    badge.style.cssText = 'font:inherit;color:inherit;white-space:nowrap;pointer-events:none;';
-    if (anchorMode === 'after') {
-        anchor.parentNode.insertBefore(badge, anchor.nextSibling);
-        observedParent = anchor.parentNode;
-    } else {
-        if (anchorMode === 'bar') {
-            if (typeof window.getComputedStyle === 'function' && window.getComputedStyle(anchor).position === 'static') {
-                positionedBar = { el: anchor, previous: anchor.style.position };
-                anchor.style.position = 'relative';
-            }
-            badge.style.cssText += 'position:absolute;left:0;bottom:100%;z-index:1;';
-        }
-        anchor.appendChild(badge);
-        observedParent = anchor;
+    badge.style.cssText = 'position:absolute;white-space:nowrap;pointer-events:none;z-index:1;color:white;font:inherit;';
+    if (typeof window.getComputedStyle === 'function' && window.getComputedStyle(observedParent).position === 'static') {
+        positionedHost = { el: observedParent, previous: observedParent.style.position };
+        observedParent.style.position = 'relative';
     }
+    observedParent.appendChild(badge);
     if (typeof MutationObserver !== 'undefined') {
         observer = new MutationObserver(update);
         // Watch only the immediate parent for removal or replacement of the badge.
@@ -154,8 +220,9 @@ function update() {
         clearBadge();
         return;
     }
-    const parent = next.mode === 'after' ? next.el.parentNode : next.el;
+    const parent = findHost(next);
     if (!badge || anchor !== next.el || anchorMode !== next.mode || badge.parentNode !== parent) mount(next);
+    if (!badge) return;
 
     const left = Math.max(0, times.duration - times.current);
     const parts = [];
@@ -165,9 +232,9 @@ function update() {
         if (end) parts.push('→' + end);
     }
     const text = parts.join(' · ');
-    const prefix = anchorMode === 'bar' ? '' : ' · ';
-    if (badge.textContent !== (text ? prefix + text : '')) badge.textContent = text ? prefix + text : '';
+    if (badge.textContent !== text) badge.textContent = text;
     if (!text) clearBadge();
+    else positionBadge();
 }
 
 function start() {
